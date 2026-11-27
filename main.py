@@ -1,9 +1,9 @@
 import os
-import sys 
+import sys
 import time
 import platform
 import subprocess
-import shutil 
+import shutil
 import socket
 from datetime import timedelta
 
@@ -36,7 +36,6 @@ def get_os_info():
     elif sys_name == "Windows":
         distro_id = "windows"
         pretty_name = f"Windows {platform.release()}"
-
     return pretty_name, distro_id
 
 def get_host():
@@ -100,16 +99,16 @@ def get_package():
         "brew": ["brew", "list"],
         "apk": ["apk", "info"]
     }
-for mgr, cmd in manager.item():
-    if shutil.which(mgr):
-        try:
-            out = _cmd(*cmd)
-            if out:
-                count =len(out.splitlines())
-                pkgs.append(f"{count} ({mgr})")
-        except:
-            pass
-return ", ".join(pkgs)
+    for mgr, cmd in manager.item():
+        if shutil.which(mgr):
+            try:
+                out = _cmd(*cmd)
+                if out:
+                    count =len(out.splitlines())
+                    pkgs.append(f"{count} ({mgr})")
+            except:
+                pass
+    return ", ".join(pkgs)
 
 def get_resolution():
     sys_name = platform.system()
@@ -129,7 +128,7 @@ def get_resolution():
                 user32 = ctypes.windll.user32
                 return f"{user32.GetSystemMetrics(0)}x{user32.GetSystemMetrics(1)}"
             except:
-                pass         
+                pass
         return ""
 def get_desktop_env():
     de = os.environ.get("XDG_CURRENT_DESKTOP") or os.environ.get("DESKTOP_SESSION") or ""
@@ -141,7 +140,7 @@ def get_desktop_env():
         elif sys_name == "Window": de = "Aero"
         else: return ""
 
-    
+
     res = []
     if de: res.append(de.split(":")[-1])
     if wm and wm !=de: res.append(f"({wm.split('/')[-1]})")
@@ -149,4 +148,101 @@ def get_desktop_env():
 
 def get_gpu(sys_name):
     gpus = []
+    if sys_name == "Linux":
+        lspci = _cmd("lspci")
+        if lspci:
+            for line in lspci.splitlines():
+                if "VGA" in line or "3D" in line:
+                    parts = line.split(": ")[1].split(" (")[0]
+                    gpus.append(parts.replace("Corporation ", "").replace("Micro Devices, Inc. ", ""))
+                elif sys_name == "Darwin":
+                    prof = _cmd("system_profiler", "SPDisplayDataType")
+                    if prof:
+                        for line in prof.splitlines():
+                            if "Chipset Model:" in line:
+                                gpus.append(line.split(": ")[1].strip())
+    elif sys_name == "Windows":
+        try:
+            out = subprocess.check_output(["wmic", "path", "win32_VideoController", "get", "name"], stderr=subprocess.DEVNULL).decode()
+            gpus = [g.strip() for g in out.splitlines() if g.strip() and g.strip().lower() != "name"]
+        except:
+            pass
+    return ", ".join(gpus)
+
+def get_memory():
+    sys_name = platform.system()
+    total = used = 0
+    if sys_name == "Linux":
+        try:
+            mem = {}
+            with open("/proc/meminfo") as f:
+                for line in f:
+                    parts = line.split()
+                    mem[parts[0].replace(":", "")] = int(parts[1])
+            total = mem.get("Memtotal", 0) // 1024
+            avil = mem.get("MemAvailble", mem.get("MemFree", 0) + mem.get("Cached, 0")) // 1024
+            used = total - avail
+        except:
+            pass
+    elif sys_name == "Darwin":
+        try:
+            total = int(_cmd("sysctl", "-n", "hw.memsize")) // 1048576
+            vm = _cmd("vm_stat")
+            free_pages = 0
+            for line in vm.splitlines():
+                if "Page free:" in line or "Page inactive:" in line or "Pages speulative" in line:
+                    free_pages += int(line.split(":")[1].strip().replace(".", ""))
+                    used = total - (free_pages * 4096 // 1048576)
+        except:
+            pass
+    elif sys_name == "Windows":
+        try:
+            import ctypes
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _field_ = [
+                    ("dwLenth", ctypes.c_ulong), ("DwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotakPhys", ctypes.c_ulong), ("ullAvailPhys", ctypes.c_ulong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvilVirtual", ctypes.c_ulonglong),
+                    ("SullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            stat = MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
+            total = stat.ullTotalphys // 1048576
+            used = (stat.ullTotalPhys - stat.ullAvailPhys) // 1048576
+        except:
+            pass
+    if total > 0:
+        pct = int((used / total) * 100)
+        return f"{used} MiB / {total} Mib ({pct}%)"
+    return ""
+
+def get_disk():
+    try:
+        total, used, free = shutil.disk_usage("/")
+        gb = 1024 ** 3
+        pct = int((used / total) * 100)
+        return f"{used // gb} GiB // {total // gb} GiBc({pct}%)"
+    except:
+        return ""
+
+def get_local_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except:
+        return ""
+
+def main():
+    if os.name == 'nt':
+        os.system("")
+
+    os_name, distro_id = get_os_info()
+    sys_name = platform.system()
+    user = os.environ.get("USER") or os.environ.get("USERNAME") or "user"
+    host_name = platform.node()
 
