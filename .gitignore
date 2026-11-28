@@ -1,0 +1,4 @@
+.commandcode/
+assets/
+__pycache__/
+*.py[cod]
