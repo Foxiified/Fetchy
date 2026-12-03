@@ -83,16 +83,25 @@ def make_command(path, target):
 def add_to_path(folder):
     import winreg
 
+    changed = False
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
         try:
             current, kind = winreg.QueryValueEx(key, "Path")
         except FileNotFoundError:
             current, kind = "", winreg.REG_EXPAND_SZ
         paths = [p for p in current.split(";") if p]
-        if str(folder) in paths:
-            return False
-        winreg.SetValueEx(key, "Path", 0, kind, ";".join(paths + [str(folder)]))
-        return True
+        if str(folder) not in paths:
+            winreg.SetValueEx(key, "Path", 0, kind, ";".join(paths + [str(folder)]))
+            changed = True
+
+    try:
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(
+            0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, ctypes.byref(ctypes.c_ulong())
+        )
+    except Exception:
+        pass
+    return changed
 
 
 def ask(question, automatic):
