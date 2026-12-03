@@ -80,6 +80,10 @@ def put(screen, y, x, text, style=0):
 
 def editor(screen, original):
     curses.raw()
+    if curses.has_colors():
+        curses.start_color()
+        curses.use_default_colors()
+        screen.bkgd(" ", curses.color_pair(0))
     lines = list(original) or [""]
     clean = list(lines)
     result = None
@@ -279,13 +283,13 @@ def import_settings(config):
 
 def uninstall():
     try:
-        import install
+        import installer
     except ImportError:
-        return "install.py not found, try python3 install.py --uninstall"
+        return "installer.py not found, try python3 installer.py --uninstall"
     print("This removes Fetchy and all your settings.")
     if input("Continue? [y/n] ").strip().lower() not in ("y", "yes"):
         return "Nothing was removed."
-    install.uninstall()
+    installer.uninstall()
     sys.exit(0)
 
 

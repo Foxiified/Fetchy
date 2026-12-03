@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 BASE_URL = "https://raw.githubusercontent.com/Foxiified/Fetchy/main/src"
-FILES = ["fetchy.py", "sysinfo.py", "logos.py", "settings.py", "importer.py", "install.py"]
+FILES = ["fetchy.py", "sysinfo.py", "logos.py", "settings.py", "importer.py", "installer.py"]
 COMMANDS = {"fetchy": "fetchy.py", "fetchy-settings": "settings.py"}
 FRAMES = "|/-\\"
 if (sys.stdout.encoding or "").lower().startswith("utf"):
@@ -71,6 +71,8 @@ def download(name):
 
 
 def make_command(path, target):
+    if path.is_symlink():
+        path.unlink()
     if os.name == "nt":
         path.with_suffix(".cmd").write_text(f'@echo off\r\n"{sys.executable}" "{target}" %*\r\n')
     else:

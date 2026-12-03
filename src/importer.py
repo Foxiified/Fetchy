@@ -4,7 +4,7 @@ import re
 import shutil
 from pathlib import Path
 
-from install import sudo_user
+from installer import sudo_user
 
 COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
 TEXT_PARTS = ["TITLE_COLOR", "AT_COLOR", "LINE_COLOR", "KEY_COLOR", "COLON_COLOR", "VALUE_COLOR"]

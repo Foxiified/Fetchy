@@ -526,3 +526,28 @@ def get_shell_version():
 def get_terminal_size():
     size = shutil.get_terminal_size((0, 0))
     return f"{size.columns}x{size.lines}" if size.columns else ""
+
+
+def get_kernel():
+    return platform.release()
+
+
+def get_shell():
+    shell = os.environ.get("SHELL") or os.environ.get("COMSPEC") or ""
+    return os.path.basename(shell)
+
+
+def get_terminal():
+    return os.environ.get("TERM") or os.environ.get("TERM_PROGRAM") or ""
+
+
+def get_packages():
+    return get_pkgs()
+
+
+def get_memory():
+    return get_mem()
+
+
+def get_local_ip():
+    return get_ip()
