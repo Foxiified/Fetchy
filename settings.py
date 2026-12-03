@@ -10,61 +10,61 @@ try:
 except ImportError:
     curses = None
 
+from fetchy import color_code
+
 CONFIG_FILE = Path.home() / ".config" / "fetchy" / "config.json"
-COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
-VARIABLES = ["OS", "Host", "Kernel", "Uptime", "Packages", "Shell", "Terminal", "CPU", "Memory", "Disk", "Local IP"]
-DEFAULT_LAYOUT = [f"{v}: {{{v}}}" for v in VARIABLES]
+VARIABLES = [
+    "OS", "Host", "Kernel", "Uptime", "Packages", "Shell", "Terminal", "CPU", "Memory", "Disk", "Local IP",
+    "Arch", "GPU", "Resolution", "DE", "WM", "Theme", "Icons", "Font", "Battery", "Swap", "Processes",
+    "Users", "Load", "CPU Temp", "Init", "Board", "BIOS", "Boot Mode", "Locale", "Date", "Time", "Wifi",
+    "DNS", "Public IP", "Python", "Shell Version", "Terminal Size",
+]
+TAGS = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "reset"]
+DEFAULT_LAYOUT = [f"{name}: {{{name}}}" for name in VARIABLES[:11]]
+COLOR_PARTS = [
+    ("COLOR", "Main color"),
+    ("TITLE_COLOR", "Title"),
+    ("AT_COLOR", "The @ sign"),
+    ("LINE_COLOR", "Underline"),
+    ("KEY_COLOR", "Labels"),
+    ("COLON_COLOR", "Colon"),
+    ("VALUE_COLOR", "Values"),
+]
+COLOR_HELP = """Names: black red green yellow blue magenta cyan white (add bright_ for bright ones)
+Numbers 0-255, hex like #ff8800, c1 to c9 for logo colors, or default.
+Leave empty to clear."""
 
 
 def clear():
     os.system("cls" if os.name == "nt" else "clear")
 
 
-def default_config():
-    return {
+def load_config():
+    config = {
         "ART_SIDE": "LEFT",
         "CUSTOM_ART": "",
         "COLOR": "blue",
         "LOGO_OVERRIDE": "",
         "layout": list(DEFAULT_LAYOUT),
     }
+    try:
+        saved = json.loads(CONFIG_FILE.read_text())
+    except (OSError, ValueError):
+        return config
+    if isinstance(saved, dict):
+        config.update(saved)
+    if not isinstance(config["layout"], list) or not config["layout"]:
+        config["layout"] = list(DEFAULT_LAYOUT)
+    return config
 
 
 def save_config(config):
     CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(config, f, indent=4)
+    CONFIG_FILE.write_text(json.dumps(config, indent=4))
 
 
-def load_config():
-    config = default_config()
-    if not CONFIG_FILE.exists():
-        try:
-            save_config(config)
-        except OSError:
-            pass
-        return config
-
-    try:
-        with open(CONFIG_FILE) as f:
-            saved = json.load(f)
-    except (OSError, ValueError):
-        return config
-    if not isinstance(saved, dict):
-        return config
-
-    if "layout" not in saved and isinstance(saved.get("modules"), list):
-        saved["layout"] = [f"{m}: {{{m}}}" for m in saved["modules"]]
-    config.update(saved)
-
-    if not isinstance(config["layout"], list) or not config["layout"]:
-        config["layout"] = list(DEFAULT_LAYOUT)
-    config["layout"] = [str(line) for line in config["layout"]]
-    return config
-
-
-def bad_variables(line):
-    return [name for name in re.findall(r"\{([^{}]*)\}", line) if name not in VARIABLES]
+def unknown_names(line):
+    return [name for name in re.findall(r"\{([^{}]*)\}", line) if name not in VARIABLES + TAGS]
 
 
 def variable_list():
@@ -78,14 +78,14 @@ def put(screen, y, x, text, style=0):
         pass
 
 
-def edit_screen(screen, original):
+def editor(screen, original):
     curses.raw()
     lines = list(original) or [""]
-    unsaved_from = list(lines)
-    saved = None
+    clean = list(lines)
+    result = None
     row = col = top = left = 0
     message = ""
-    exit_warned = False
+    warned = False
 
     while True:
         height, width = screen.getmaxyx()
@@ -107,34 +107,30 @@ def edit_screen(screen, original):
 
         key = screen.get_wch()
         message = ""
-        already_warned, exit_warned = exit_warned, False
+        was_warned, warned = warned, False
         text = lines[row]
 
         if key in ("\x18", "\x03"):
-            if lines == unsaved_from or already_warned:
-                return saved
-            message = "Unsaved changes. Press ^X again to discard, or ^O to save."
-            exit_warned = True
-
+            if lines == clean or was_warned:
+                return result
+            message = "Unsaved changes. Press ^X again to throw them away."
+            warned = True
         elif key == "\x0f":
-            bad_row = next((i for i, line in enumerate(lines) if bad_variables(line)), None)
-            cleaned = [line.strip() for line in lines if line.strip()]
-            if bad_row is not None:
-                row, col = bad_row, len(lines[bad_row])
-                message = "Line %d has an unknown variable: {%s}" % (bad_row + 1, bad_variables(lines[bad_row])[0])
-            elif not cleaned:
+            lines = [line.strip() for line in lines if line.strip()] or [""]
+            bad = [i for i, line in enumerate(lines) if unknown_names(line)]
+            if lines == [""]:
                 message = "The layout needs at least one line."
+            elif bad:
+                row, col = bad[0], len(lines[bad[0]])
+                message = f"Line {bad[0] + 1} has an unknown variable: {{{unknown_names(lines[bad[0]])[0]}}}"
             else:
-                saved = cleaned
-                lines = list(cleaned)
-                unsaved_from = list(cleaned)
+                result, clean = list(lines), list(lines)
                 row = min(row, len(lines) - 1)
                 message = "Saved."
-
-        elif key == curses.KEY_UP and row > 0:
-            row -= 1
-        elif key == curses.KEY_DOWN and row < len(lines) - 1:
-            row += 1
+        elif key == curses.KEY_UP:
+            row = max(row - 1, 0)
+        elif key == curses.KEY_DOWN:
+            row = min(row + 1, len(lines) - 1)
         elif key == curses.KEY_LEFT:
             if col > 0:
                 col -= 1
@@ -151,7 +147,6 @@ def edit_screen(screen, original):
             col = 0
         elif key == curses.KEY_END:
             col = len(text)
-
         elif key in ("\n", "\r", curses.KEY_ENTER):
             lines[row] = text[:col]
             lines.insert(row + 1, text[col:])
@@ -184,61 +179,114 @@ def edit_screen(screen, original):
         col = min(col, len(lines[row]))
 
 
-def edit_plain(config):
-    layout = list(config["layout"])
-    message = ""
+def edit_layout(config):
+    if curses and sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            layout = curses.wrapper(editor, config["layout"])
+        except curses.error:
+            layout = None
+        else:
+            if layout:
+                config["layout"] = layout
+            return
 
+    layout = list(config["layout"])
     while True:
         clear()
         print("Variables: " + variable_list() + "\n")
         for number, line in enumerate(layout, 1):
             print(f"{number:>2} | {line}")
-        print("\nNumber + new text replaces a line, just a number deletes it,")
-        print("+ text adds a line. Press Enter when you're done.")
-        if message:
-            print("\n" + message)
-            message = ""
-
+        print("\nType a line number and new text to change it, just a number to delete it,")
+        print("or + and text to add a line. Press Enter when you are done.")
         command = input("> ").strip()
         if not command:
             break
-
         if command.startswith("+"):
             number, text = len(layout) + 1, command[1:].strip()
         else:
             first, _, text = command.partition(" ")
-            if not (first.isdigit() and 1 <= int(first) <= len(layout)):
-                message = "Start with a line number or +"
-                continue
-            number, text = int(first), text.strip()
-
-        bad = bad_variables(text)
-        if bad:
-            message = "Unknown variable: " + ", ".join("{" + name + "}" for name in bad)
+            number, text = int(first) if first.isdigit() else 0, text.strip()
+        if not 1 <= number <= len(layout) + 1 or unknown_names(text):
+            input("That didn't work. Press Enter to try again.")
         elif number > len(layout):
-            if text:
-                layout.append(text)
+            layout.append(text)
         elif text:
             layout[number - 1] = text
         elif len(layout) > 1:
             del layout[number - 1]
-        else:
-            message = "The layout needs at least one line."
-
     config["layout"] = layout
 
 
-def edit_layout(config):
-    if curses and sys.stdin.isatty() and sys.stdout.isatty():
-        try:
-            layout = curses.wrapper(edit_screen, config["layout"])
-        except curses.error:
-            pass
-        else:
-            if layout:
-                config["layout"] = layout
+def good_color(spec, main=False):
+    if spec.lower() == "distro":
+        return main
+    if re.fullmatch(r"c[1-9]", spec.lower()):
+        return not main
+    return bool(color_code(spec))
+
+
+def edit_colors(config):
+    message = ""
+    while True:
+        clear()
+        print("\n=== Colors ===")
+        for number, (key, label) in enumerate(COLOR_PARTS, 1):
+            print(f"{number}. {label} (Current: {config.get(key) or 'not set'})")
+        logo = " ".join(config.get("LOGO_COLORS") or []) or "not set"
+        print(f"8. Logo colors (Current: {logo})")
+        print(f"9. Bold text (Current: {'on' if config.get('BOLD', True) else 'off'})")
+        print("0. Back")
+        if message:
+            print("\n" + message)
+            message = ""
+
+        choice = input("\nSelect (0-9): ").strip()
+        if choice == "0":
             return
-    edit_plain(config)
+        if choice == "9":
+            config["BOLD"] = not config.get("BOLD", True)
+        elif choice == "8":
+            clear()
+            print(COLOR_HELP)
+            colors = input("Up to 9 colors, separated by spaces: ").split()[:9]
+            if all(good_color(color) and not re.fullmatch(r"c[1-9]", color.lower()) for color in colors):
+                config["LOGO_COLORS"] = colors
+            else:
+                message = "One of those colors is not valid."
+        elif choice.isdigit() and 1 <= int(choice) <= len(COLOR_PARTS):
+            key, label = COLOR_PARTS[int(choice) - 1]
+            clear()
+            print(COLOR_HELP)
+            color = input(f"{label}: ").strip().lower()
+            if not color:
+                config[key] = "blue" if key == "COLOR" else ""
+            elif good_color(color, key == "COLOR"):
+                config[key] = color
+            else:
+                message = f"Unknown color: {color}"
+        else:
+            message = "Pick a number from 0 to 9."
+
+
+def import_settings(config):
+    import importer
+
+    save_config(config)
+    importer.import_menu()
+    config.clear()
+    config.update(load_config())
+
+
+def uninstall():
+    try:
+        import install
+    except ImportError:
+        return "install.py not found, try python3 install.py --uninstall"
+    print("This removes Fetchy and all your settings.")
+    if input("Continue? [y/n] ").strip().lower() not in ("y", "yes"):
+        return "Nothing was removed."
+    install.uninstall()
+    sys.exit(0)
 
 
 def main():
@@ -250,19 +298,20 @@ def main():
         print("\n=== Fetchy Settings ===")
         print(f"1. Change Art Side (Current: {str(config['ART_SIDE']).upper()})")
         print(f"2. Set Custom Art File (Current: {config['CUSTOM_ART'] or 'empty'})")
-        print(f"3. Change Text Color (Current: {config['COLOR']})")
+        print(f"3. Colors (Main: {config['COLOR']})")
         print("4. Edit Layout Display")
-        print("5. Save and Exit")
-        print("6. Quit without Saving")
+        print("5. Import fastfetch, neofetch or winfetch config")
+        print("6. Uninstall Fetchy")
+        print("7. Save and Exit")
+        print("8. Quit without Saving")
         if message:
             print("\n" + message)
             message = ""
 
-        choice = input("\nSelect (1-6): ").strip()
+        choice = input("\nSelect (1-8): ").strip()
 
         if choice == "1":
-            current = str(config["ART_SIDE"]).upper()
-            config["ART_SIDE"] = "RIGHT" if current == "LEFT" else "LEFT"
+            config["ART_SIDE"] = "RIGHT" if str(config["ART_SIDE"]).upper() == "LEFT" else "LEFT"
         elif choice == "2":
             clear()
             path = os.path.expanduser(input("Enter .txt path (or press Enter to clear): ").strip())
@@ -271,29 +320,27 @@ def main():
             else:
                 message = f"File not found: {path}"
         elif choice == "3":
-            clear()
-            print("Colors: " + ", ".join(COLORS))
-            color = input("Enter color: ").strip().lower()
-            if color in COLORS:
-                config["COLOR"] = color
-            elif color:
-                message = f"Unknown color: {color}"
+            edit_colors(config)
         elif choice == "4":
             edit_layout(config)
         elif choice == "5":
+            import_settings(config)
+        elif choice == "6":
+            message = uninstall()
+        elif choice == "7":
             try:
                 save_config(config)
             except OSError as error:
                 message = f"Could not save settings: {error}"
                 continue
             clear()
-            print("Settings saved successfully!")
+            print("Settings saved.")
             break
-        elif choice == "6":
+        elif choice == "8":
             clear()
             break
         else:
-            message = "Pick a number from 1 to 6."
+            message = "Pick a number from 1 to 8."
 
 
 if __name__ == "__main__":
@@ -301,4 +348,3 @@ if __name__ == "__main__":
         main()
     except (KeyboardInterrupt, EOFError):
         clear()
-        sys.exit(0)

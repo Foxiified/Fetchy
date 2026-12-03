@@ -1,10 +1,15 @@
+import glob
+import locale
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
-from datetime import timedelta
+import urllib.request
+from datetime import datetime, timedelta
 
 
 def run(*command):
@@ -12,6 +17,22 @@ def run(*command):
         return subprocess.check_output(command, stderr=subprocess.DEVNULL).decode().strip()
     except Exception:
         return ""
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def powershell(command):
+    return run("powershell", "-NoProfile", "-Command", command)
+
+
+def gsetting(schema, key):
+    return run("gsettings", "get", schema, key).strip("'")
 
 
 def get_os():
@@ -214,3 +235,294 @@ def get_ip():
             return sock.getsockname()[0]
     except OSError:
         return ""
+
+
+def get_arch():
+    return platform.machine()
+
+
+def get_gpu():
+    system = platform.system()
+    names = []
+    if system == "Linux":
+        for line in run("lspci").splitlines():
+            if re.search(r"VGA compatible|3D controller|Display controller", line):
+                name = line.split(": ", 1)[-1]
+                name = re.sub(r"\s*\(rev [0-9a-f]+\)", "", name)
+                brackets = re.findall(r"\[([^\]]+)\]", name)
+                names.append(brackets[-1] if brackets else name)
+        if not names:
+            for card in sorted(glob.glob("/sys/class/drm/card[0-9]/device/uevent")):
+                driver = re.search(r"DRIVER=(\S+)", read(card))
+                if driver:
+                    names.append(driver.group(1))
+    elif system == "Darwin":
+        names = re.findall(r"Chipset Model: (.+)", run("system_profiler", "SPDisplaysDataType"))
+    elif system == "Windows":
+        names = powershell("(Get-CimInstance Win32_VideoController).Name").splitlines()
+    return ", ".join(name.strip() for name in names if name.strip())
+
+
+def get_resolution():
+    system = platform.system()
+    found = []
+    if system == "Linux":
+        found = re.findall(r"(\d+x\d+)\S*\s+[\d.]+\*", run("xrandr"))
+        if not found:
+            for mode in sorted(glob.glob("/sys/class/drm/card*-*/modes")):
+                first = read(mode).splitlines()[:1]
+                if first:
+                    found.append(first[0])
+    elif system == "Darwin":
+        found = re.findall(r"Resolution: (\d+ x \d+)", run("system_profiler", "SPDisplaysDataType"))
+        found = [item.replace(" ", "") for item in found]
+    elif system == "Windows":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.SetProcessDPIAware()
+            found = [f"{user32.GetSystemMetrics(0)}x{user32.GetSystemMetrics(1)}"]
+        except Exception:
+            pass
+    return ", ".join(found)
+
+
+def get_de():
+    if platform.system() == "Darwin":
+        return "Aqua"
+    if platform.system() == "Windows":
+        return "Fluent"
+    name = os.environ.get("XDG_CURRENT_DESKTOP") or os.environ.get("DESKTOP_SESSION") or ""
+    return name.split(":")[-1] if name else ""
+
+
+def get_wm():
+    system = platform.system()
+    if system == "Darwin":
+        return "Quartz Compositor"
+    if system == "Windows":
+        return "Desktop Window Manager"
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return "Hyprland"
+    if os.environ.get("SWAYSOCK"):
+        return "sway"
+    if os.environ.get("NIRI_SOCKET"):
+        return "niri"
+    known = ["kwin_wayland", "kwin_x11", "mutter", "gnome-shell", "xfwm4", "openbox", "i3", "bspwm", "awesome", "dwm", "qtile", "river", "labwc", "wayfire", "marco", "muffin", "cinnamon", "fluxbox", "icewm"]
+    running = run("ps", "-e", "-o", "comm=").split()
+    for name in known:
+        if name in running:
+            return name
+    return ""
+
+
+def get_theme():
+    if platform.system() == "Linux":
+        theme = gsetting("org.gnome.desktop.interface", "gtk-theme")
+        if theme:
+            return theme
+        for path in ("~/.config/gtk-3.0/settings.ini", "~/.config/gtk-4.0/settings.ini"):
+            match = re.search(r"gtk-theme-name\s*=\s*(.+)", read(os.path.expanduser(path)))
+            if match:
+                return match.group(1).strip()
+    elif platform.system() == "Darwin":
+        return "Dark" if run("defaults", "read", "-g", "AppleInterfaceStyle") == "Dark" else "Light"
+    return ""
+
+
+def get_icons():
+    if platform.system() == "Linux":
+        icons = gsetting("org.gnome.desktop.interface", "icon-theme")
+        if icons:
+            return icons
+        match = re.search(r"gtk-icon-theme-name\s*=\s*(.+)", read(os.path.expanduser("~/.config/gtk-3.0/settings.ini")))
+        return match.group(1).strip() if match else ""
+    return ""
+
+
+def get_font():
+    if platform.system() == "Linux":
+        font = gsetting("org.gnome.desktop.interface", "font-name")
+        if font:
+            return font
+        match = re.search(r"gtk-font-name\s*=\s*(.+)", read(os.path.expanduser("~/.config/gtk-3.0/settings.ini")))
+        return match.group(1).strip() if match else ""
+    return ""
+
+
+def get_battery():
+    system = platform.system()
+    if system == "Linux":
+        for folder in sorted(glob.glob("/sys/class/power_supply/BAT*")):
+            level = read(folder + "/capacity")
+            if level:
+                status = read(folder + "/status")
+                return f"{level}% [{status}]" if status else f"{level}%"
+    elif system == "Darwin":
+        match = re.search(r"(\d+)%;\s*([\w ]+)", run("pmset", "-g", "batt"))
+        if match:
+            return f"{match.group(1)}% [{match.group(2).strip().capitalize()}]"
+    elif system == "Windows":
+        level = powershell("(Get-CimInstance Win32_Battery).EstimatedChargeRemaining")
+        if level.isdigit():
+            return f"{level}%"
+    return ""
+
+
+def get_swap():
+    total = used = 0
+    if platform.system() == "Linux":
+        info = {}
+        for line in read("/proc/meminfo").splitlines():
+            parts = line.split()
+            if len(parts) > 1 and parts[1].isdigit():
+                info[parts[0].rstrip(":")] = int(parts[1])
+        total = info.get("SwapTotal", 0) // 1024
+        used = total - info.get("SwapFree", 0) // 1024
+    elif platform.system() == "Darwin":
+        match = re.search(r"total = ([\d.]+)M\s+used = ([\d.]+)M", run("sysctl", "vm.swapusage"))
+        if match:
+            total, used = int(float(match.group(1))), int(float(match.group(2)))
+    if total > 0:
+        return f"{used} MiB / {total} MiB ({int(used / total * 100)}%)"
+    return ""
+
+
+def get_processes():
+    if platform.system() == "Linux":
+        count = len([name for name in os.listdir("/proc") if name.isdigit()])
+        return str(count) if count else ""
+    if platform.system() == "Windows":
+        return run("powershell", "-NoProfile", "-Command", "(Get-Process).Count")
+    lines = run("ps", "-A", "-o", "pid=").splitlines()
+    return str(len(lines)) if lines else ""
+
+
+def get_users():
+    names = run("users").split()
+    return ", ".join(sorted(set(names)))
+
+
+def get_load():
+    try:
+        one, five, fifteen = os.getloadavg()
+        return f"{one:.2f}, {five:.2f}, {fifteen:.2f}"
+    except (OSError, AttributeError):
+        return ""
+
+
+def get_cpu_temp():
+    if platform.system() == "Linux":
+        best = ""
+        for zone in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+            kind = read(zone + "/type").lower()
+            value = read(zone + "/temp")
+            if value.lstrip("-").isdigit() and any(word in kind for word in ("x86_pkg", "cpu", "soc", "k10", "core")):
+                return f"{int(value) / 1000:.1f} °C"
+            if value.lstrip("-").isdigit() and not best:
+                best = f"{int(value) / 1000:.1f} °C"
+        for chip in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+            if read(chip + "/name") in ("coretemp", "k10temp", "zenpower", "cpu_thermal"):
+                value = read(chip + "/temp1_input")
+                if value.isdigit():
+                    return f"{int(value) / 1000:.1f} °C"
+        return best
+    return ""
+
+
+def get_init():
+    if platform.system() == "Linux":
+        return read("/proc/1/comm")
+    if platform.system() == "Darwin":
+        return "launchd"
+    return ""
+
+
+def get_board():
+    if platform.system() == "Linux":
+        parts = [read(f"/sys/devices/virtual/dmi/id/board_{key}") for key in ("vendor", "name")]
+        return " ".join(part for part in parts if part)
+    if platform.system() == "Windows":
+        return powershell("(Get-CimInstance Win32_BaseBoard).Product")
+    return ""
+
+
+def get_bios():
+    if platform.system() == "Linux":
+        parts = [read(f"/sys/devices/virtual/dmi/id/bios_{key}") for key in ("vendor", "version")]
+        return " ".join(part for part in parts if part)
+    if platform.system() == "Windows":
+        return powershell("(Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion")
+    return ""
+
+
+def get_boot_mode():
+    if platform.system() == "Linux":
+        return "UEFI" if os.path.isdir("/sys/firmware/efi") else "BIOS"
+    return ""
+
+
+def get_locale():
+    value = os.environ.get("LC_ALL") or os.environ.get("LANG") or ""
+    if not value:
+        try:
+            value = ".".join(part for part in locale.getlocale() if part)
+        except (ValueError, TypeError):
+            value = ""
+    return value
+
+
+def get_date():
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def get_time():
+    return datetime.now().strftime("%H:%M")
+
+
+def get_wifi():
+    system = platform.system()
+    if system == "Linux":
+        name = run("iwgetid", "-r")
+        if name:
+            return name
+        for line in run("nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi").splitlines():
+            if line.startswith("yes:"):
+                return line[4:]
+    elif system == "Darwin":
+        match = re.search(r"Network: (.+)", run("networksetup", "-getairportnetwork", "en0"))
+        return match.group(1).strip() if match else ""
+    elif system == "Windows":
+        match = re.search(r"^\s*SSID\s*:\s*(.+)$", run("netsh", "wlan", "show", "interfaces"), re.M)
+        return match.group(1).strip() if match else ""
+    return ""
+
+
+def get_dns():
+    servers = re.findall(r"^nameserver\s+(\S+)", read("/etc/resolv.conf"), re.M)
+    return ", ".join(servers)
+
+
+def get_public_ip():
+    try:
+        with urllib.request.urlopen("https://api.ipify.org", timeout=3) as response:
+            return response.read().decode().strip()
+    except Exception:
+        return ""
+
+
+def get_python():
+    return f"{platform.python_implementation()} {platform.python_version()}"
+
+
+def get_shell_version():
+    shell = os.path.basename(os.environ.get("SHELL") or "")
+    if not shell:
+        return ""
+    match = re.search(r"\d+(?:\.\d+)+", run(shell, "--version"))
+    return f"{shell} {match.group(0)}" if match else shell
+
+
+def get_terminal_size():
+    size = shutil.get_terminal_size((0, 0))
+    return f"{size.columns}x{size.lines}" if size.columns else ""
