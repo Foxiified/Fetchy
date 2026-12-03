@@ -10,7 +10,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-BASE_URL = "https://raw.githubusercontent.com/Foxiified/Fetchy/main"
+BASE_URL = "https://raw.githubusercontent.com/Foxiified/Fetchy/main/src"
 FILES = ["fetchy.py", "sysinfo.py", "logos.py", "settings.py", "importer.py", "install.py"]
 COMMANDS = {"fetchy": "fetchy.py", "fetchy-settings": "settings.py"}
 FRAMES = "|/-\\"
