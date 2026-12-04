@@ -127,7 +127,7 @@ def get_logo(config, os_name, cache):
     art = None
     if config["CUSTOM_ART"]:
         try:
-            with open(config["CUSTOM_ART"]) as f:
+            with open(config["CUSTOM_ART"], encoding="utf-8") as f:
                 art = f.read().splitlines()
         except OSError:
             pass

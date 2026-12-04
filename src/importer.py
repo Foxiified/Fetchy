@@ -67,6 +67,25 @@ def find_config(tool):
     return None
 
 
+def read_text(path):
+    data = path.read_bytes()
+    if data[:4] in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"):
+        return data.decode("utf-32", errors="replace")
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", errors="replace")
+    try:
+        text = data.decode("utf-8-sig")
+        if "\x00" not in text or not data:
+            return text
+    except UnicodeDecodeError:
+        pass
+    even = sum(1 for i in range(0, len(data), 2) if data[i] == 0)
+    odd = sum(1 for i in range(1, len(data), 2) if data[i] == 0)
+    if even or odd:
+        return data.decode("utf-16-be" if even > odd else "utf-16-le", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
+
+
 def read_json(text):
     def keep_strings(match):
         if match.group(0).startswith('"'):
@@ -94,8 +113,14 @@ def to_color(value):
     return None
 
 
+IMAGE_TYPES = ("sixel", "kitty", "kitty-direct", "kitty-icat", "iterm", "chafa", "raw")
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".jpe", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".svg", ".avif", ".heic")
+
+
 def save_art(path, tool):
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = read_text(path)
+    if text.count("\ufffd") * 10 > len(text):
+        return ""
     text = re.sub(r"\x1b\[0?m", "{reset}", text)
     if tool == "neofetch":
         text = re.sub(r"\$\{c([1-9])\}", r"{c\1}", text)
@@ -110,12 +135,21 @@ def save_art(path, tool):
 def logo_settings(source, tool, kind=None):
     if not isinstance(source, str) or source.lower() in ("", "auto", "none", "ascii", "wallpaper"):
         return {}
+    if kind in IMAGE_TYPES or Path(source).suffix.lower() in IMAGE_EXTS:
+        return {}
     path = Path(source).expanduser()
     if path.is_file() and kind in (None, "auto", "file", "file-raw"):
-        return {"CUSTOM_ART": save_art(path, tool)}
+        art = save_art(path, tool)
+        if art:
+            return {"CUSTOM_ART": art}
     if kind in (None, "auto", "builtin") and not re.search(r"[\\/.]", source):
         return {"LOGO_OVERRIDE": re.sub(r"_(small|old)$", "", source, flags=re.I)}
     return {}
+
+
+def plain_label(label):
+    label = re.sub(r"[\ue000-\uf8ff\U000f0000-\U000ffffd]", "", label)
+    return label.strip() if re.search(r"\w", label) else ""
 
 
 def make_layout(entries, table):
@@ -123,7 +157,7 @@ def make_layout(entries, table):
     for kind, label in entries:
         kind = kind.lower()
         if kind in table:
-            label = (label or "").strip()
+            label = plain_label(label or "")
             if not label or "{" in label or "\x1b" in label:
                 label = table[kind]
             layout.append(f"{label}: {{{table[kind]}}}")
@@ -133,7 +167,7 @@ def make_layout(entries, table):
 
 
 def read_fastfetch(path):
-    data = read_json(path.read_text(encoding="utf-8", errors="replace"))
+    data = read_json(read_text(path))
     if not isinstance(data, dict):
         raise ValueError("this is not a fastfetch config")
 
@@ -179,7 +213,7 @@ def shell_value(text, name):
 
 
 def read_neofetch(path):
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = read_text(path)
 
     entries = []
     inside = False
@@ -220,11 +254,11 @@ def read_neofetch(path):
 
 
 def read_winfetch(path):
-    text = re.sub(r"(?m)#.*$", "", path.read_text(encoding="utf-8-sig", errors="replace"))
+    text = re.sub(r"(?m)#.*$", "", read_text(path))
     items = []
     for block in re.findall(r"@\(([^()]*)\)", text):
         found = re.findall(r"""["'](\w+)["']""", block)
-        if len(found) > len(items):
+        if len(found) > len(items) and any(item.lower() in WINFETCH for item in found):
             items = found
     layout, skipped = make_layout([(item, None) for item in items], WINFETCH)
     return ({"layout": layout} if layout else {}), skipped
