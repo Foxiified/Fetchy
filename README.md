@@ -30,7 +30,7 @@ We built `fetchy-settings` so you can customize everything without ever opening 
 *   **Custom Art:** Point Fetchy to any `.txt` file to load your own custom ASCII art.
 *   **Total Color Control:** Change the colors of the title, `@` symbol, labels, values, and the logo itself. We support standard color names (like `blue` or `bright_cyan`), 0-255 ANSI numbers, exact hex codes (`#ff8800`), distro theme colors, and `c1-c9` logo references.
 *   **Layout Editor:** Add, remove, or reorder your fetch lines using variables like `{OS}`, `{Host}`, `{Kernel}`, `{Uptime}`, `{Packages}`, `{CPU}`, `{Memory}`, `{Battery}`, `{Local IP}`, and plenty more.
-*   **Config Importer:** Bring over your layout, colors, and custom art from your old Fastfetch, Neofetch, or Winfetch setups.
+*   **Config Importer:** Bring over your layout, colors, and custom art from your old Fastfetch, Neofetch, or Winfetch setups. (Very buggy and unstable should work on linux tho)
 
 ---
 *Note on AI usage: I used GitHub Copilot's inline predictions for some line completions while writing this, and leaned on CommandCode to help debug a few issues when I got stuck and used Copilot cuz i was to lazy to commit.*
