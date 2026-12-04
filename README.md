@@ -33,4 +33,4 @@ We built `fetchy-settings` so you can customize everything without ever opening 
 *   **Config Importer:** Bring over your layout, colors, and custom art from your old Fastfetch, Neofetch, or Winfetch setups.
 
 ---
-*Note on AI usage: I used GitHub Copilot's inline predictions for some line completions while writing this, and leaned on CommandCode to help debug a few issues when I got stuck.*
+*Note on AI usage: I used GitHub Copilot's inline predictions for some line completions while writing this, and leaned on CommandCode to help debug a few issues when I got stuck and used Copilot cuz i was to lazy to commit.*
